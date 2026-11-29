@@ -1,0 +1,16 @@
+method: "4:6"
+beans:
+  origin: Ethiopia
+  roast: light
+  weight: 20
+  grind: coarse
+water:
+  ratio: 15
+  temperature: 92
+profile:
+  balance: sweet
+  strength: standard
+dripper: V60
+timing:
+  interval: 45s
+  drawdown: 45s
