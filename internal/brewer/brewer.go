@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"brewspresso/internal/config"
 	"brewspresso/internal/recipe"
 )
 
@@ -28,15 +29,16 @@ func Stamp(d time.Duration) string {
 }
 
 type Options struct {
-	Manual bool
-	In     io.Reader
-	Out    io.Writer
-	Clock  Clock
+	Manual  bool
+	Animate bool
+	In      io.Reader
+	Out     io.Writer
+	Clock   Clock
 }
 
 // Run reports target amounts, not measurements from a scale.
 func Run(ctx context.Context, p recipe.Plan, o Options) error {
-	if len(p.Pours) == 0 {
+	if len(p.Steps) == 0 {
 		return fmt.Errorf("empty brew plan")
 	}
 	if o.Clock == nil {
@@ -73,10 +75,17 @@ func Run(ctx context.Context, p recipe.Plan, o Options) error {
 			}
 		}()
 	}
+	var display *dripDisplay
+	if o.Animate {
+		display = openDripDisplay(o.Out, p.Method)
+		defer display.close()
+	}
 	start := o.Clock.Now()
-	total := 0
+	var stepStarted time.Time
+	var current recipe.Step
+	var previousTotal int
 	wait := func(deadline time.Time, label string, manual bool) error {
-		if manual {
+		if manual && display == nil {
 			fmt.Fprintf(o.Out, "%s — Enterで進行\n", label)
 		}
 		for {
@@ -86,12 +95,42 @@ func Run(ctx context.Context, p recipe.Plan, o Options) error {
 			now := o.Clock.Now()
 			remaining := deadline.Sub(now)
 			if !manual && remaining <= 0 {
-				fmt.Fprintln(o.Out)
+				if display == nil {
+					fmt.Fprintln(o.Out)
+				}
 				return nil
 			}
-			fmt.Fprintf(o.Out, "\r[%s] 累計目標 %sg / %sg | %s", Stamp(now.Sub(start)), recipe.Grams(total), recipe.Grams(p.Total), label)
-			if !manual {
-				fmt.Fprintf(o.Out, " あと %.1f秒   ", remaining.Seconds())
+			var target string
+			if p.Method == config.Espresso {
+				target = fmt.Sprintf("抽出量の目標 %sg", recipe.Grams(p.Total))
+			} else {
+				target = fmt.Sprintf("累計目標 %sg / %sg", recipe.Grams(current.Total), recipe.Grams(p.Total))
+			}
+			status := fmt.Sprintf("[%s] %s | %s", Stamp(now.Sub(start)), target, label)
+			switch {
+			case !manual:
+				status += fmt.Sprintf(" あと %.1f秒", remaining.Seconds())
+			case display != nil:
+				status += " — Enterで進行"
+			}
+			if display != nil {
+				var age time.Duration
+				if current.Kind != 0 {
+					age = max(0, now.Sub(stepStarted))
+				}
+				var volume float64
+				switch current.Kind {
+				case recipe.DripPour:
+					filled := float64(previousTotal) + float64(current.Amount)*min(age.Seconds()/4, 1)
+					volume = filled / float64(p.Total)
+				case recipe.PullShot, recipe.AeroPressDown:
+					volume = min(float64(age)/float64(p.FinishAfter), 1)
+				}
+				display.draw(current.Kind, age, volume, status)
+			} else if manual {
+				fmt.Fprint(o.Out, "\r", status)
+			} else {
+				fmt.Fprint(o.Out, "\r", status, "   ")
 			}
 			d := 250 * time.Millisecond
 			if !manual && remaining < d {
@@ -101,7 +140,9 @@ func Run(ctx context.Context, p recipe.Plan, o Options) error {
 			case <-ctx.Done():
 				return ctx.Err()
 			case err := <-lines:
-				fmt.Fprintln(o.Out)
+				if display == nil {
+					fmt.Fprintln(o.Out)
+				}
 				if err != nil {
 					return fmt.Errorf("manual input ended before completion: %w", err)
 				}
@@ -110,30 +151,61 @@ func Run(ctx context.Context, p recipe.Plan, o Options) error {
 			}
 		}
 	}
-	for j, pour := range p.Pours {
+	for j, step := range p.Steps {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if o.Manual || j > 0 {
-			if err := wait(start.Add(pour.At), fmt.Sprintf("注湯 %d/%d: %sg → 累計 %sg", j+1, len(p.Pours), recipe.Grams(pour.Amount), recipe.Grams(pour.Total)), o.Manual); err != nil {
+			label := step.Instruction()
+			if step.Kind == recipe.DripPour {
+				label = fmt.Sprintf("注湯 %d/%d: %sg → 累計 %sg", j+1, len(p.Steps), recipe.Grams(step.Amount), recipe.Grams(step.Total))
+			} else if j > 0 {
+				label = "次: " + label
+			}
+			if err := wait(start.Add(step.At), label, o.Manual); err != nil {
 				return err
 			}
 		}
-		// In manual mode elapsed time starts when the first pour is confirmed.
+		stepStarted = o.Clock.Now()
 		if j == 0 {
-			start = o.Clock.Now()
+			start = stepStarted
 		}
-		total = pour.Total
-		fmt.Fprintf(o.Out, "\r[%s] Pour %sg (累計目標: %sg)                    \n", Stamp(o.Clock.Now().Sub(start)), recipe.Grams(pour.Amount), recipe.Grams(total))
+		previousTotal, current = current.Total, step
+		line := fmt.Sprintf("[%s] %s", Stamp(stepStarted.Sub(start)), step.Instruction())
+		if display == nil {
+			fmt.Fprint(o.Out, "\r", line, "                    \n")
+		} else {
+			display.history = append(display.history, line)
+		}
 	}
-	// Drawdown starts at the actual final prompt, even after a delayed wakeup.
-	if err := wait(o.Clock.Now().Add(p.Drawdown), "湯落ち待ち", o.Manual); err != nil {
+	label, finish := completion(p.Method, o.Manual)
+	// The final phase starts at the actual prompt, even after a delayed wakeup.
+	if err := wait(stepStarted.Add(p.FinishAfter), label, o.Manual); err != nil {
 		return err
 	}
-	if o.Manual {
-		fmt.Fprintln(o.Out, "☕ 湯落ち確認済み。Deployment successful!")
-	} else {
-		fmt.Fprintln(o.Out, "☕ 設定した待機時間が終了しました。湯落ちを目視で確認してください。")
+	if display != nil {
+		display.close()
 	}
+	fmt.Fprintln(o.Out, finish)
 	return nil
+}
+
+func completion(method string, manual bool) (label, message string) {
+	switch method {
+	case config.Espresso:
+		if manual {
+			return "目標量に達したらマシンを止めて完了", "☕ ショットのガイドを終了しました。"
+		}
+		return "抽出時間の目安", "☕ 設定した抽出時間に達しました。カップの実測で抽出量を確認してください。"
+	case config.AeroPress:
+		if manual {
+			return "押し終えたら完了", "☕ プレス完了。Deployment successful!"
+		}
+		return "プレス時間の目安", "☕ 設定したプレス時間に達しました。プレスの状態を確認してください。"
+	default:
+		if manual {
+			return "湯落ち待ち", "☕ 湯落ち確認済み。Deployment successful!"
+		}
+		return "湯落ち待ち", "☕ 設定した待機時間が終了しました。湯落ちを目視で確認してください。"
+	}
 }

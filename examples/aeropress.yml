@@ -1,0 +1,11 @@
+method: aeropress
+beans:
+  weight: 17
+  grind: medium
+water:
+  weight: 200
+  temperature: 85
+aeropress:
+  prepare: 15s # pour, stir, then insert the plunger
+  steep: 60s
+  press: 30s

@@ -92,3 +92,47 @@ func TestCancelDuringWait(t *testing.T) {
 		cancel()
 	}
 }
+
+func TestAnimatedMethodTimelines(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		finish time.Duration
+		lines  []string
+	}{
+		{config.Espresso, 30 * time.Second, []string{"brewspresso / ESPRESSO", "[00:00] ショット開始", "抽出量の目標 36.0g", "カップの実測", "~~~~~~~~~"}},
+		{config.AeroPress, 105 * time.Second, []string{"brewspresso / AEROPRESS", "[00:15] 蒸らす", "[01:15] プレス開始", "プレス時間の目安", "      =======\n         ||", "      '====='\n", "~~~~~~~~~"}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			preset, err := config.Template(tc.method)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := config.Read(strings.NewReader(preset))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := recipe.Build(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Unix(0, 0)
+			clock := &fakeClock{now: start}
+			var out bytes.Buffer
+			if err := Run(context.Background(), p, Options{Animate: true, Out: &out, Clock: clock}); err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range tc.lines {
+				if !strings.Contains(out.String(), line) {
+					t.Errorf("missing %q", line)
+				}
+			}
+			_, history, ok := strings.Cut(out.String(), "\x1b[?1049l\x1b[?25h")
+			if !ok || strings.Count(history, "] ") != len(p.Steps) {
+				t.Errorf("missing step history on exit: %q", history)
+			}
+			if clock.now.Sub(start) != tc.finish {
+				t.Errorf("finished at %s, want %s", clock.now.Sub(start), tc.finish)
+			}
+		})
+	}
+}

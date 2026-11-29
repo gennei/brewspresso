@@ -12,8 +12,32 @@ func TestRead(t *testing.T) {
 	}
 	legacy := strings.Split(DefaultYAML, "timing:")[0]
 	c, err = Read(strings.NewReader(legacy))
-	if err != nil || c.Timing.Interval != "45s" {
+	interval, drawdown := c.Timing.Values()
+	if err != nil || interval != "45s" || drawdown != "45s" {
 		t.Fatalf("legacy recipe: %+v: %v", c, err)
+	}
+}
+
+func TestMethodSpecificSettings(t *testing.T) {
+	for _, method := range []string{FourSix, Espresso, AeroPress} {
+		preset, err := Template(method)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, err := Read(strings.NewReader(preset)); err != nil || c.Method != method {
+			t.Fatalf("preset %s: %v", method, err)
+		}
+	}
+	for _, tc := range []struct{ input, key string }{
+		{strings.Replace(EspressoYAML, "yield_ratio: 2", "yield_ratio: .nan", 1), "espresso.yield_ratio"},
+		{strings.Replace(EspressoYAML, "duration: 30s", "duration: 0s", 1), "espresso.duration"},
+		{strings.Replace(AeroPressYAML, "  weight: 200\n", "", 1), "water.weight"},
+		{strings.Replace(AeroPressYAML, "steep: 60s", "steep: -1s", 1), "aeropress.steep"},
+		{EspressoYAML + "timing: {interval: 45s}\n", "only for method 4:6"},
+	} {
+		if _, err := Read(strings.NewReader(tc.input)); err == nil || !strings.Contains(err.Error(), tc.key) {
+			t.Errorf("expected error mentioning %q, got %v", tc.key, err)
+		}
 	}
 }
 

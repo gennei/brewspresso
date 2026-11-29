@@ -2,7 +2,7 @@
 
 **ひと息を、一滴ずつ。Coffee as Code.**
 
-brewspressoは、4:6メソッドでコーヒーを淹れるためのGo CLIです。豆の量と好みの味わいから、各回の注湯量と累計目標を計算します。
+brewspressoは、ハンドドリップ、エスプレッソ、エアロプレスの抽出をターミナルから案内するGo CLIです。抽出方法に合わせて目標量、手順、時間を表示します。
 
 レシピはYAMLで管理し、ターミナルで注湯のタイミングと累計目標を確認できます。
 
@@ -27,11 +27,12 @@ go build -o bin/brewspresso ./cmd/brewspresso
 
 | コマンド | できること |
 |---|---|
-| `init` | 標準レシピのYAMLを新規作成 |
+| `init` | レシピのYAMLを新規作成。`--method` で方式を選択 |
 | `verify` | YAMLとレシピの妥当性を検証 |
-| `plan` | 注湯時刻・注湯量・累計目標を表示 |
+| `plan` | 抽出の手順、時刻、目標量を表示 |
 | `deploy` | 実時間のタイマーで抽出を案内 |
-| `deploy --manual` | Enterで各注湯と最後の湯落ち確認を進行 |
+| `deploy --manual` | Enterで各工程を進める |
+| `deploy --animate` | 抽出方式に合ったドット絵を表示 |
 
 別のレシピを使う場合は、コマンドの後に `--config` を指定します。
 
@@ -41,7 +42,31 @@ go build -o bin/brewspresso ./cmd/brewspresso
 ./bin/brewspresso deploy --config examples/brewspresso.yml --manual
 ```
 
-### 自動進行と手動進行
+### エスプレッソとエアロプレスを試す
+
+同梱の設定例を使えば、初期化せずに試せます。`plan` で手順を確認してから `deploy` を実行してください。
+
+```sh
+./bin/brewspresso plan --config examples/espresso.yml
+./bin/brewspresso deploy --animate --manual --config examples/espresso.yml
+
+./bin/brewspresso plan --config examples/aeropress.yml
+./bin/brewspresso deploy --animate --config examples/aeropress.yml
+```
+
+自分のレシピを作る場合は `init --method espresso --config espresso.yml` または `init --method aeropress --config aeropress.yml` を実行します。`--method` を省くと4:6です。`verify`、`plan`、`deploy` はYAMLの `method` を読み取ります。
+
+| 方式 | 標準設定 | タイマーの流れ |
+|---|---|---|
+| 4:6 | 豆20g、お湯300g | 5投と湯落ち待ち。3分45秒が目安 |
+| エスプレッソ | 豆18g、カップの抽出量36g、93°C | ショット開始から30秒が目安。実測で36gに達したらマシンを止める |
+| エアロプレス | 豆17g、お湯200g、85°C | 正立式。注湯・撹拌の準備15秒、蒸らし60秒、プレス30秒 |
+
+エスプレッソの `--manual` は、最初のEnterで時間計測を開始し、カップの目標量に達してマシンを止めたら再度Enterで終えます。マシンやスケールは手元で操作します。標準値の参考は [La Marzoccoの抽出比率ガイド](https://www.lamarzocco.com/il/en/using-espresso-brew-ratios/) です。
+
+エアロプレスは、フィルターを付けた本体を丈夫なカップの上に正立させて使います。注いで軽く混ぜ、プランジャーを差し込んでから蒸らします。`--manual` では準備、蒸らし、プレス、完了を各Enterで進めます。容量はお使いの器具に合わせてください。手順の参考は [AeroPress公式ガイド](https://aeropress.com/pages/how-to-use) です。湯量と各工程の時間はbrewspresso用に設定しています。
+
+### 4:6の自動進行と手動進行
 
 `deploy` は実行直後に最初の注湯を案内します。以後は設定した間隔で進み、経過時間・累計目標・残り時間を表示します。
 
@@ -55,7 +80,17 @@ caffeinate -i ./bin/brewspresso deploy
 
 ヘルプは `--help`。終了コードは成功 `0`、設定・実行エラー `1`、引数エラー `2`、中断 `130` です。手動入力が途中で閉じられた場合は未完了エラーになります。
 
-## 標準レシピ
+### ターミナルにドット絵を表示する
+
+```sh
+./bin/brewspresso deploy --animate --config examples/brewspresso.yml
+```
+
+4:6はケトルとドリッパー、エスプレッソはマシンとデミタス、エアロプレスは筒と動くプランジャーを描きます。絵の下に現在の指示、目標量、次の工程までの時間を表示します。絵の液面はタイマーに連動した演出です。`--manual` と併用できます。
+
+終了・中断すると元の画面に戻り、それまでの手順が残ります。出力をファイルやパイプに送る場合は通常表示になります。
+
+## 4:6の標準レシピ
 
 豆 **20g**、お湯 **300g**、比率 **1:15**。V60・粗挽き・92°Cを初期設定にした、甘さ重視のレシピです。
 
@@ -109,27 +144,30 @@ timing:
 
 | キー | 内容・入力範囲 |
 |---|---|
-| `method` | `"4:6"` |
+| `method` | `"4:6"` / `espresso` / `aeropress` |
 | `beans.weight` | 豆量。1〜1000g |
-| `water.ratio` | 湯量÷豆量。1〜100 |
+| `water.ratio` | 4:6の湯量÷豆量。1〜100 |
 | `water.temperature` | 案内用の水温。1〜100°C |
-| `profile.balance` | `sweet` / `balanced` / `acidic` |
-| `profile.strength` | `light` / `standard` / `strong` |
-| `timing.interval` | 注湯間隔。`45s` などの時間表記で1ms〜10m。省略時45s |
-| `timing.drawdown` | 最後の注湯後の待機時間。0s〜30m。省略時45s |
-| `beans.origin`, `beans.roast`, `beans.grind`, `dripper` | 任意のメモ。注湯量の計算には影響しません |
+| `profile.balance`, `profile.strength` | 4:6の味のプリセット |
+| `timing.interval` | 4:6の注湯間隔。`45s` などの時間表記で1ms〜10分。省略時45秒 |
+| `timing.drawdown` | 4:6の最後の待機時間。0秒〜30分。省略時45秒 |
+| `espresso.yield_ratio` | カップの抽出量÷豆量。0.5〜10 |
+| `espresso.duration` | ショット時間の目安。1ms〜10分 |
+| `water.weight` | エアロプレスに注ぐ湯量。1〜500gの入力範囲内で器具の容量を守る |
+| `aeropress.prepare`, `aeropress.steep`, `aeropress.press` | 注湯と撹拌の準備、蒸らし、プレスの目安。1ms〜10分（蒸らしは30分まで） |
+| `beans.origin`, `beans.roast`, `beans.grind`, `dripper` | 任意のメモ。`dripper` は4:6用 |
 
 上記はCLIの入力範囲であり、推奨する抽出範囲ではありません。
 
-CLIは未知のキー、重複キー、複数のYAML文書、不正な数値を拒否します。総湯量と最初の40%は0.1g単位に丸め、残りの端数を配分して合計を一致させます。
+CLIは未知のキー、重複キー、複数のYAML文書、不正な数値を拒否します。湯量と抽出量は0.1g単位です。4:6では各回の端数を配分して合計を総湯量に一致させます。
 
 ## 開発
 
 ```text
 cmd/brewspresso/   CLIの起動処理
 internal/config/  YAMLの読み込みと検証
-internal/recipe/  4:6レシピの計算
-internal/brewer/  注湯タイマー
+internal/recipe/  方式ごとのレシピと手順の計算
+internal/brewer/  タイマーとドット絵
 internal/cli/     コマンド処理
 examples/         YAML設定例
 ```

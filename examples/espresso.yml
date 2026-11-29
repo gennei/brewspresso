@@ -1,0 +1,9 @@
+method: espresso
+beans:
+  weight: 18
+  grind: fine
+water:
+  temperature: 93
+espresso:
+  yield_ratio: 2 # beverage weight / dry coffee weight
+  duration: 30s
