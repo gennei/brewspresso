@@ -2,9 +2,9 @@
 
 **ひと息を、一滴ずつ。Coffee as Code.**
 
-brewspressoは、ハンドドリップ、エスプレッソ、エアロプレスの抽出をターミナルから案内するGo CLIです。抽出方法に合わせて目標量、手順、時間を表示します。
+**brewspressoは、コーヒーを `deploy` するジョークCLIです。** 名前とコマンド構成は、Amazon ECSのデプロイツール [kayac/ecspresso](https://github.com/kayac/ecspresso) に着想を得ています。
 
-レシピはYAMLで管理し、ターミナルで注湯のタイミングと累計目標を確認できます。
+レシピをYAMLに書くと、ハンドドリップ、エスプレッソ、エアロプレスの目標量と手順を、ターミナルのタイマーで案内します。
 
 > A declarative coffee deployment tool.
 > Stop brewing manually. Start deploying coffee.
